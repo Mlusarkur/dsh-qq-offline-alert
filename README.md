@@ -4,7 +4,7 @@
 
 一台机器上挂多个 QQ（比如多个 SnowLuma 容器）时，每个账号单独判定、单独写信，正文里会带上其余账号当时的情况。
 
-## 它怎么判断"离线"
+## 它怎么判断“离线”
 
 对每个账号发 `POST {baseUrl}/get_status`，以下任一情况都算离线，并记下原因：
 
@@ -23,7 +23,7 @@
 dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 ```
 
-装完在 profile 的 `cordis.patch.yml` 里补配置（见下一节），然后重启 dsh（或让插件管理器重新加载一次）。
+装完在 profile 的 `cordis.patch.yml` 里补账号配置（见下一节），然后重启 dsh（或让插件管理器重新加载一次）。
 
 > **本地开发提示**：用 `link:` 方式挂载时，dsh 是从插件的**真实路径**向上解析 `@deepseek-ai/dsh-tools` 的。插件目录如果不在 profile 的 `node_modules` 树下（比如放在工作区、再用软链挂进 `local-plugins/`），就会报
 > `ERR_MODULE_NOT_FOUND: Cannot find package '@deepseek-ai/dsh-tools'`。
@@ -37,24 +37,66 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 > # 方式二：从 npm 装一份（与宿主版本不同时注意兼容）
 > npm i @deepseek-ai/dsh-tools
 > ```
+>
 
 
 ## 网页设置
 
-装好以后不用碰任何配置文件：打开 GUI 的「插件」页，找到 **QQ 掉线邮件提醒**，点进去就是它的设置卡片（这个页面由插件自己的 `client.js` 渲染，挂在 `plugins.bundle.config` 插槽上）。
+装好以后打开 GUI 的「插件」页，找到 **QQ 掉线邮件提醒**，点进去就是它的设置卡片（这个页面由插件自己的 `client.js` 渲染，挂在 `plugins.bundle.config` 插槽上）。
 
-卡片里能改四样东西，点「保存」立刻生效，不用重启：
+卡片里只配两样，点「保存」立刻生效，不用重启：
 
 | 字段 | 说明 |
 | --- | --- |
-| 发信邮箱 | 用哪个 QQ 邮箱发信，例如 `you@qq.com` |
-| SMTP 授权码 | 那个邮箱的授权码（不是登录密码）。QQ 邮箱在「设置 → 账号」里开启 SMTP 后生成 |
-| 收件邮箱 | 掉线通知发给谁，多个用逗号或换行分开 |
+| 通知发到 | 掉线通知发给谁，多个用逗号分隔 |
 | 检查间隔（分钟） | 默认 15，最小 1 |
 
-保存时插件会先拿这组邮箱和授权码连一次 SMTP；登录通过了才写盘，失败会直接报错、原配置不动。授权码只显示「已设置」，不会回显到页面上。
+**发信用的邮箱、授权码、SMTP 服务器不在这里配**，也不由插件保存——插件直接读服务器本机的 msmtp 配置（见下一节），卡片上只读显示当前扫到的通道。
 
-设置存在 `~/.dsh/qq-offline-alert-settings.json`（权限 600），优先级高于 cordis 配置里的 `mailTo` / `intervalMinutes` 和旧的 `~/.dsh/qq-offline-alert-mail.json`。
+设置存在 `~/.dsh/qq-offline-alert-settings.json`（权限 600），优先级高于 cordis 配置里的 `mailTo` / `intervalMinutes`。
+
+## 邮件通道：读本机 msmtp 配置
+
+插件按这个顺序找配置文件，用第一个存在的：
+
+1. 环境变量 `$MSMTPRC`
+2. `~/.msmtprc`
+3. `~/.config/msmtp/config`（遵循 `$XDG_CONFIG_HOME`）
+4. `/etc/msmtprc`
+
+一份最小可用的配置长这样（QQ 邮箱为例，授权码在「设置 → 账号 → 开启 POP3/SMTP 服务」里生成）：
+
+```ini
+# ~/.msmtprc
+defaults
+auth on
+tls on
+tls_starttls on
+
+account qq
+host smtp.qq.com
+port 587
+user you@qq.com
+password 你的授权码
+from you@qq.com
+
+account default : qq
+```
+
+支持的写法：
+
+- `defaults` 块给后面所有账号当默认值；`account <名字>` 起一个账号，`account <名字> : <父账号>` 继承父账号；
+- `account default : <名字>` 指定默认用哪个账号；没写就用文件里第一个；
+- 密码可以写 `password`，也可以写 `passwordeval "命令"`（插件会执行命令取密码，适合从密钥环 / 密码管理器拿）；
+- 认 `host`、`port`（默认 587）、`user`、`from`、`auth`、`tls`、`tls_starttls` 这些常用键；
+- 文件权限建议 `chmod 600 ~/.msmtprc`，里面有明文授权码。
+
+投递方式二选一，插件自动判断：
+
+- 机器上装了 `msmtp` 命令（`PATH` 里有）→ 用 `msmtp -C <配置> -a <账号> -f <发信人> -- <收件人>` 投递，TLS、证书、认证全都交给 msmtp，配置里写什么就是什么；
+- 没装 msmtp 也没关系 → 插件把同一份配置解析出来，用自带的零依赖 SMTP 客户端（[`mail.js`](mail.js)）发，支持 465 隐式 TLS 和 587 STARTTLS，AUTH LOGIN / PLAIN 都行。
+
+**没配好通道也不会漏报**：掉线事件会记下 `pending`，等通道配好后的下一轮自动补发。
 
 ## 配置
 
@@ -85,48 +127,23 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 | `tokenFile` | SnowLuma 的 `onebot.json` 路径；按 `baseUrl` 的端口去 `networks.httpServers[].accessToken` 里找 token |
 | `accessToken` | 也可以直接写 token，优先于 `tokenFile` |
 
-其他可选配置：`retry`（网络抖动重试次数，默认 2）、`retryDelayMs`（默认 8000）、`timeoutSec`（单次请求超时，默认 10）、`stateFile`、`mailFile`、`firstCheckDelaySec`（启动后延迟多少秒做第一次检查，默认 60）。
+其他可选配置：`retry`（网络抖动重试次数，默认 2）、`retryDelayMs`（默认 8000）、`timeoutSec`（单次请求超时，默认 10）、`stateFile`、`firstCheckDelaySec`（启动后延迟多少秒做第一次检查，默认 60）。
 
 `accessToken` 不写死进配置文件也没关系——它本来就在 SnowLuma 的 `onebot.json` 里，监控每次检查时现读。
-
-## 邮件通道
-
-发信是零依赖手写的 SMTP 客户端（[`mail.js`](mail.js)），支持 465 隐式 TLS 和 587 STARTTLS，AUTH LOGIN / PLAIN 都行。
-
-三种配置方式，推荐第一种：
-
-1. 直接在 GUI 的插件设置卡片里填（见上一节）；
-2. 让 agent 调用 `qq_alert_set_mail`（会先登录验证授权码，通过了才存，文件权限 600）：
-
-   ```
-   qq_alert_set_mail(email: "you@qq.com", authCode: "16位授权码", host: "smtp.qq.com", port: 465)
-   ```
-
-3. 直接写文件 `~/.dsh/qq-offline-alert-mail.json`：
-
-   ```json
-   { "user": "you@qq.com", "password": "授权码", "host": "smtp.qq.com", "port": 465 }
-   ```
-
-   `from` / `fromName` 可选，不写就用 `user` 和「QQ 掉线监控」。
-
-QQ 邮箱要先去「设置 → 账号 → 开启 POP3/SMTP 服务」拿授权码，不是登录密码。
-
-**没配好通道也不会漏报**：掉线事件会记下 `pending`，等通道配好后的下一轮自动补发。
 
 ## 工具
 
 | 工具 | 作用 |
 | --- | --- |
-| `qq_alert_status` | 每个账号现在在线/离线、上次检查时间、邮件通道配没配 |
+| `qq_alert_status` | 每个账号现在在线/离线、上次检查时间、发信通道扫没扫到 |
 | `qq_alert_check` | 立刻检查一轮（不等定时器），真掉线也会发信 |
-| `qq_alert_set_mail` | 验证并保存 SMTP 授权码 |
-| `qq_alert_test_mail` | 发一封测试邮件 |
+| `qq_alert_set_notify` | 改收件邮箱和检查间隔 |
+| `qq_alert_test_mail` | 走当前 msmtp 通道发一封测试邮件 |
 
 ## 行为约定
 
 - 只在**状态变化**时发信：一段掉线只发一封，恢复时再发一封，不会每 15 分钟轰炸。
-- 状态存在 `~/.dsh/qq-offline-alert-state.json`（0600），按 `baseUrl` 区分账号；删掉它等于重置记忆，下一轮会把当前所有离线账号当成"刚掉线"信一次。
+- 状态存在 `~/.dsh/qq-offline-alert-state.json`（0600），按 `baseUrl` 区分账号；删掉它等于重置记忆，下一轮会把当前所有离线账号当成“刚掉线”信一次。
 - 插件进程重启后第一次检查不会误报：状态文件还在，连续离线不会重复发信。
 - 邮件正文是纯文本，UTF-8 编码，中文主题和正文都能正常显示。
 

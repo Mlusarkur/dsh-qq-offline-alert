@@ -1,8 +1,10 @@
-// dsh-qq-offline-alert 的网页半侧：在插件详情页里渲染一张设置卡片。
+// dsh-qq-offline-alert 的网页半侧：在插件详情页里渲染设置卡片。
 //
-// 宿主页面（插件页）负责标题、面包屑和「启用 / 卸载」，这里只画表单：
-// 发信邮箱、SMTP 授权码、收件人、检查间隔。保存走 /dsh-qq-offline-alert，
-// 由 Host 半侧校验 SMTP 后写进 ~/.dsh/qq-offline-alert-settings.json，保存即生效。
+// 宿主页面（插件页）负责标题、面包屑和「启用 / 卸载」，这里只画三块：
+//   1. 通知设置：收件邮箱 + 检查间隔（这是插件唯一能配的业务设置）
+//   2. 发信通道：只读显示插件从本机 msmtp 配置里扫到的发信信息
+//   3. 运行状态：每个 QQ 账号当前在线 / 离线、上次检查和上次发信
+// 保存走 /dsh-qq-offline-alert，由 Host 半侧写进 ~/.dsh/qq-offline-alert-settings.json。
 window.__ModuleLoader__.load({
   id: 'dsh-qq-offline-alert',
   factory(require) {
@@ -132,14 +134,49 @@ window.__ModuleLoader__.load({
         borderRadius: '50%',
         background: online ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)',
       }),
+      kv: { display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '13px', lineHeight: '20px' },
+      key: { color: 'var(--dsw-alias-label-tertiary)' },
+      mono: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '12px',
+        wordBreak: 'break-all',
+      },
+      code: {
+        margin: 0,
+        padding: '10px 12px',
+        overflowX: 'auto',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '12px',
+        lineHeight: '18px',
+        color: 'var(--dsw-alias-label-secondary)',
+        background: 'var(--dsw-alias-bg-layer-1)',
+        border: '0.5px solid var(--dsw-alias-border-l3)',
+        borderRadius: 'var(--dsw-radius-sm)',
+        whiteSpace: 'pre',
+      },
       muted: { color: 'var(--dsw-alias-label-tertiary)' },
       ok: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-success-primary)' },
       bad: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' },
     }
 
+    const SAMPLE = `# ~/.msmtprc
+defaults
+auth on
+tls on
+tls_starttls on
+
+account qq
+host smtp.qq.com
+port 587
+user you@qq.com
+password 你的授权码
+from you@qq.com
+
+account default : qq`
+
     function Panel() {
       const [data, setData] = useState(null)
-      const [form, setForm] = useState({ email: '', authCode: '', mailTo: '', intervalMinutes: '15' })
+      const [form, setForm] = useState({ mailTo: '', intervalMinutes: '15' })
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
@@ -149,8 +186,6 @@ window.__ModuleLoader__.load({
           const next = await call(API)
           setData(next)
           setForm((prev) => ({
-            email: next.mail && next.mail.user ? next.mail.user : prev.email,
-            authCode: '',
             mailTo: Array.isArray(next.mailTo) && next.mailTo.length ? next.mailTo.join(', ') : prev.mailTo,
             intervalMinutes: String(next.intervalMinutes || 15),
           }))
@@ -177,8 +212,6 @@ window.__ModuleLoader__.load({
           const result = await call(API, {
             method: 'POST',
             body: JSON.stringify({
-              email: form.email,
-              authCode: form.authCode,
               mailTo: form.mailTo,
               intervalMinutes: Number(form.intervalMinutes) || 15,
             }),
@@ -230,54 +263,22 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const mail = (data && data.mail) || {}
+      const msmtp = (data && data.msmtp) || {}
       const accounts = (data && data.accounts) || []
       const mailTo = (data && data.mailTo) || []
 
       return h(
         'div',
         { style: S.wrap },
+        // ── 通知设置 ──
         h(
           'div',
           { style: S.card },
-          h('p', { style: S.title }, '邮件通知'),
+          h('p', { style: S.title }, '通知设置'),
           h(
             'p',
             { style: S.hint },
-            '掉线时往下面的收件邮箱发一封信。填好点保存就生效，不用改任何配置文件。',
-          ),
-          h(
-            'div',
-            { style: S.field },
-            h('span', { style: S.label }, '发信邮箱'),
-            h('input', {
-              style: S.input,
-              type: 'email',
-              placeholder: 'xxx@qq.com（用哪个 QQ 邮箱发信）',
-              value: form.email,
-              onChange: update('email'),
-              autoComplete: 'off',
-            }),
-          ),
-          h(
-            'div',
-            { style: S.field },
-            h('span', { style: S.label }, 'SMTP 授权码'),
-            h('input', {
-              style: S.input,
-              type: 'password',
-              placeholder: mail.hasPassword ? '已设置，留空表示不修改' : 'QQ 邮箱 → 设置 → 账户 → 生成授权码',
-              value: form.authCode,
-              onChange: update('authCode'),
-              autoComplete: 'new-password',
-            }),
-            h(
-              'span',
-              { style: S.hint },
-              mail.hasPassword
-                ? `当前用 ${mail.host || 'smtp.qq.com'}:${mail.port || 465}，授权码只保存在服务器本机（权限 600），不会回显。`
-                : '还没填授权码，填完保存时会先验证一次能不能登录。',
-            ),
+            '掉线时往下面的收件邮箱发一封信。发信用的邮箱和授权码不在这里填，插件自动读服务器本机的 msmtp 配置。',
           ),
           h(
             'div',
@@ -291,11 +292,7 @@ window.__ModuleLoader__.load({
               onChange: update('mailTo'),
               autoComplete: 'off',
             }),
-            h(
-              'span',
-              { style: S.hint },
-              mailTo.length ? `当前：${mailTo.join('、')}` : '还没设收件人，掉线时不会发信。',
-            ),
+            h('span', { style: S.hint }, mailTo.length ? `当前：${mailTo.join('、')}` : '还没设收件人，掉线时不会发信。'),
           ),
           h(
             'div',
@@ -335,6 +332,64 @@ window.__ModuleLoader__.load({
           notice ? h('p', { style: S.ok }, notice) : null,
           data && data.lastMailError ? h('p', { style: S.bad }, `上次发信失败：${data.lastMailError}`) : null,
         ),
+        // ── 发信通道（只读，来自 msmtp） ──
+        h(
+          'div',
+          { style: S.card },
+          h('p', { style: S.title }, '发信通道'),
+          msmtp.found && !msmtp.error
+            ? h(
+                'div',
+                { style: S.kv },
+                h(
+                  'span',
+                  null,
+                  h('span', { style: S.key }, '配置文件：'),
+                  h('span', { style: S.mono }, msmtp.configPath),
+                ),
+                msmtp.account
+                  ? h('span', null, h('span', { style: S.key }, '账号：'), msmtp.account)
+                  : null,
+                msmtp.from
+                  ? h('span', null, h('span', { style: S.key }, '发信人：'), msmtp.from)
+                  : null,
+                msmtp.host
+                  ? h(
+                      'span',
+                      null,
+                      h('span', { style: S.key }, '服务器：'),
+                      `${msmtp.host}:${msmtp.port}${msmtp.secure ? '（TLS）' : '（STARTTLS）'}`,
+                    )
+                  : null,
+                h(
+                  'span',
+                  null,
+                  h('span', { style: S.key }, '投递方式：'),
+                  msmtp.binary ? 'msmtp 命令' : '内置 SMTP',
+                ),
+              )
+            : h(
+                'div',
+                { style: S.kv },
+                h(
+                  'p',
+                  { style: S.bad },
+                  msmtp.error
+                    ? msmtp.error
+                    : '没找到 msmtp 配置文件，掉线时发不了信。在服务器上建一个 ~/.msmtprc：',
+                ),
+                h('pre', { style: S.code }, SAMPLE),
+                h(
+                  'p',
+                  { style: S.hint },
+                  '建好保存后回到这里点「发测试邮件」验证；不用重启插件，读的是文件本身。',
+                ),
+              ),
+          msmtp.found && msmtp.error
+            ? h('p', { style: S.bad }, msmtp.error)
+            : null,
+        ),
+        // ── 运行状态 ──
         h(
           'div',
           { style: S.card },
@@ -356,7 +411,13 @@ window.__ModuleLoader__.load({
             ? accounts.map((account, index) =>
                 h(
                   'div',
-                  { key: index, style: { ...S.account, borderBottom: index === accounts.length - 1 ? 'none' : S.account.borderBottom } },
+                  {
+                    key: index,
+                    style: {
+                      ...S.account,
+                      borderBottom: index === accounts.length - 1 ? 'none' : S.account.borderBottom,
+                    },
+                  },
                   h(
                     'span',
                     null,

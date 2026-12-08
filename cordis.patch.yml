@@ -15,6 +15,9 @@
 # accessToken 可以不写：填了 tokenFile 时会按 baseUrl 的端口去
 # onebot.json 的 networks.httpServers 里找。
 #
+# 发信用的邮箱 / 授权码不在这里配：插件读本机的 msmtp 配置
+# （$MSMTPRC → ~/.msmtprc → ~/.config/msmtp/config → /etc/msmtprc）。
+#
 # accounts 为空时插件不启动定时器，只注册工具（qq_alert_status 会提示没配账号）。
 - insert:
     - id: qq-offline-alert
