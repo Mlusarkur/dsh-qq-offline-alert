@@ -1,0 +1,14 @@
+# 依赖与本地开发产物
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+
+# 运行期文件（正常情况下写在 ~/.dsh/ 下，这里兜底）
+*.log
+qq-offline-alert-state.json
+qq-offline-alert-mail.json

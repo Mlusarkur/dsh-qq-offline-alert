@@ -1,0 +1,26 @@
+# QQ 掉线提醒 —— 插件包自带的默认配置
+#
+# 这里只放通用默认值，不放具体账号：谁部署谁在自己的 profile 层
+# （~/.dsh/profiles/<profile>/cordis.patch.yml）按 id 覆盖 config：
+#
+#   - id: qq-offline-alert
+#     name: dsh-qq-offline-alert
+#     config:
+#       mailTo: ['you@example.com']
+#       accounts:
+#         - label: 一号机
+#           baseUrl: http://127.0.0.1:3000
+#           tokenFile: /path/to/onebot.json
+#
+# accessToken 可以不写：填了 tokenFile 时会按 baseUrl 的端口去
+# onebot.json 的 networks.httpServers 里找。
+#
+# accounts 为空时插件不启动定时器，只注册工具（qq_alert_status 会提示没配账号）。
+- insert:
+    - id: qq-offline-alert
+      name: dsh-qq-offline-alert
+      config:
+        intervalMinutes: 15
+        mailTo: []
+        notifyOnRecover: true
+        accounts: []

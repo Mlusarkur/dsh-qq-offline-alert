@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "QQ offline email alerts",
+    "description": "Checks your QQ accounts for disconnections and emails you when one goes offline. Set the mailbox, auth code and interval right on the plugin page."
+  }
+}
