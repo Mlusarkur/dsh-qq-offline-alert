@@ -6,17 +6,18 @@
 // 连接失败、超时、HTTP 401、retcode 非 0、online=false 都按「离线/不可用」处理，
 // 因为从这个服务器看过去，QQ 已经不在线了。
 //
-// 发信不在这里配：插件读本机的 msmtp 配置（~/.msmtprc、~/.config/msmtp/config
-// 或 /etc/msmtprc，见 msmtp.js）。装了 msmtp 命令就直接交给它投递，没装就用
-// 同一份配置里的参数走内置 SMTP 客户端。插件页里只填收件人和检查间隔，
-// 存进 ~/.dsh/qq-offline-alert-settings.json（权限 600），保存即生效。
+// 发信账号两个来源，按优先级：
+//   1. 插件页里填的发信邮箱 + 授权码（存 ~/.dsh/qq-offline-alert-mail.json，权限 600）
+//   2. 本机的 msmtp 配置（~/.msmtprc、~/.config/msmtp/config 或 /etc/msmtprc，见 msmtp.js）
+// 装了 msmtp 命令就直接交给它投递，没装就用同一份配置里的参数走内置 SMTP 客户端。
+// 收件人和检查间隔存 ~/.dsh/qq-offline-alert-settings.json（权限 600），保存即生效。
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { spawn } from 'node:child_process'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { buildMessage, sendMail } from './mail.js'
-import { configCandidates, primaryConfigPath, resolveMailer } from './msmtp.js'
+import { configCandidates, primaryConfigPath, resolveMailer as resolveMsmtpMailer } from './msmtp.js'
 
 export const name = 'qq-offline-alert'
 export const inject = ['tools', 'systemPrompt']
@@ -33,6 +34,8 @@ const DEFAULTS = {
   stateFile: '~/.dsh/qq-offline-alert-state.json',
   // 网页里填的设置（收件人、检查间隔）存这里
   settingsFile: '~/.dsh/qq-offline-alert-settings.json',
+  // 网页里填的发信账号（邮箱 + 授权码 + 服务器）存这里，权限 600
+  mailFile: '~/.dsh/qq-offline-alert-mail.json',
 }
 
 const MAX_INTERVAL_MINUTES = 1440
@@ -106,6 +109,16 @@ function normalizeMailTo(value) {
     out.push(address)
   }
   return out
+}
+
+function looksLikeEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim())
+}
+
+function clampPort(value) {
+  const port = Number(value)
+  if (!Number.isFinite(port) || port < 1 || port > 65535) return 587
+  return Math.round(port)
 }
 
 function clampInterval(value, fallback) {
@@ -347,6 +360,74 @@ export function apply(ctx, config = {}) {
   }
   let settingsLoaded = false
   let settingsLoading = null
+
+  // 网页里填的发信账号：填了就优先于 msmtp 配置（Windows 上没有 msmtp 时靠它发信）
+  let mailAccount = null
+  let mailLoaded = false
+
+  async function ensureMailAccount() {
+    if (mailLoaded) return mailAccount
+    try {
+      const stored = await readJson(cfg.mailFile, null)
+      if (stored && typeof stored === 'object' && String(stored.password || '').trim()) {
+        const user = String(stored.user || '').trim()
+        mailAccount = {
+          host: String(stored.host || 'smtp.qq.com').trim() || 'smtp.qq.com',
+          port: clampPort(stored.port),
+          user,
+          from: String(stored.from || user).trim(),
+          password: String(stored.password || ''),
+        }
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`[qq-offline-alert] 发信账号读取失败：${error?.message || error}`)
+    }
+    mailLoaded = true
+    return mailAccount
+  }
+
+  /** 把发信账号写进 600 权限的文件；传 null 表示清除 */
+  async function persistMailAccount(next) {
+    mailLoaded = true
+    mailAccount = next
+    if (!next) {
+      try {
+        await unlink(expand(cfg.mailFile))
+      } catch {
+        // 文件本来就不在，无所谓
+      }
+      return ''
+    }
+    return writeJsonPrivate(cfg.mailFile, next)
+  }
+
+  /** 发信通道：插件页里填的优先，没填才读本机 msmtp 配置 */
+  async function resolveMailer() {
+    const own = await ensureMailAccount()
+    if (own) {
+      return {
+        found: true,
+        source: 'plugin',
+        configPath: expand(cfg.mailFile),
+        account: '',
+        host: own.host,
+        port: own.port,
+        user: own.user,
+        password: own.password,
+        from: own.from,
+        secure: own.port === 465,
+        tls: true,
+        starttls: own.port !== 465,
+        auth: true,
+        binary: '',
+        fromName: 'QQ 掉线监控',
+        error: '',
+        candidates: [],
+      }
+    }
+    const msmtp = await resolveMsmtpMailer()
+    return { ...msmtp, source: msmtp.found ? 'msmtp' : '' }
+  }
 
   let state = { version: 1, accounts: {}, lastCheckAt: 0, lastMailAt: 0, lastMailError: '' }
   let stateLoaded = false
@@ -651,9 +732,11 @@ export function apply(ctx, config = {}) {
     lines.push(`收件人：${recipients.length ? recipients.join('、') : '（还没填）'}`)
     const mailer = await resolveMailer()
     if (!mailer.found) {
-      lines.push(`发信通道：没找到 msmtp 配置（${configCandidates().join(' / ')}），暂时发不了信`)
+      lines.push('发信通道：还没配（插件页填发信账号，或写本机的 msmtp 配置），暂时发不了信')
     } else if (mailer.error) {
-      lines.push(`发信通道：msmtp 配置有问题：${mailer.error}`)
+      lines.push(`发信通道：有问题：${mailer.error}`)
+    } else if (mailer.source === 'plugin') {
+      lines.push(`发信通道：插件页配的 ${mailer.user}（${mailer.host}:${mailer.port}），内置 SMTP 投递`)
     } else {
       lines.push(
         `发信通道：${mailer.configPath}${mailer.account ? `（账号 ${mailer.account}）` : ''}，${
@@ -704,9 +787,12 @@ export function apply(ctx, config = {}) {
         // 发信通道只读：来自本机的 msmtp 配置，插件不保存、不回显密码
         msmtp: {
           found: mailer.found,
+          source: mailer.source || '',
+          configured: mailer.source === 'plugin',
           configPath: mailer.configPath || '',
           account: mailer.account || '',
           from: mailer.from || '',
+          user: mailer.user || '',
           host: mailer.host || '',
           port: mailer.port || 0,
           secure: mailer.secure === true,
@@ -762,11 +848,41 @@ export function apply(ctx, config = {}) {
       settings.intervalMinutes,
     )
 
-    // 发信通道来自本机 msmtp 配置：先读一眼，读不到就提示，不让用户以为配好了
+    // 发信账号：插件页里填的优先（存 600 权限文件），没填才读本机 msmtp 配置
+    const own = await ensureMailAccount()
+    const mailTouched =
+      body.mailUser !== undefined ||
+      body.mailPassword !== undefined ||
+      body.mailHost !== undefined ||
+      body.mailPort !== undefined
+    let mailSaved = false
+    if (body.clearMail === true) {
+      await persistMailAccount(null)
+      mailSaved = true
+    } else if (mailTouched) {
+      const nextUser = String(body.mailUser ?? (own?.user || '')).trim()
+      const typedPassword = String(body.mailPassword ?? '').trim()
+      const nextPassword = typedPassword || (own?.password || '')
+      const nextHost = String(body.mailHost ?? (own?.host || 'smtp.qq.com')).trim() || 'smtp.qq.com'
+      const nextPort = clampPort(body.mailPort !== undefined ? body.mailPort : own?.port || 587)
+      if (nextUser || typedPassword) {
+        if (!looksLikeEmail(nextUser)) return sendJson(res, 400, { ok: false, error: '发信邮箱格式不对' })
+        if (!nextPassword) return sendJson(res, 400, { ok: false, error: '授权码不能为空' })
+        await persistMailAccount({
+          host: nextHost,
+          port: nextPort,
+          user: nextUser,
+          from: nextUser,
+          password: nextPassword,
+        })
+        mailSaved = true
+      }
+    }
+
     const mailer = await resolveMailer()
     let warning = ''
     if (!mailer.found) {
-      warning = '发信通道还没配置（没找到 msmtp 配置文件），掉线时发不了信；上面的收件人和检查间隔已经存好了。'
+      warning = '还没配发信账号：在上面填发信邮箱和授权码，或者写本机的 msmtp 配置，否则掉线时发不了信。'
     } else if (mailer.error) {
       warning = `发信通道有问题：${mailer.error}`
     }
@@ -781,12 +897,20 @@ export function apply(ctx, config = {}) {
       )
       return sendJson(res, 200, {
         ok: true,
-        message: `已保存：每 ${intervalMinutes} 分钟检查一次，掉线时发到 ${mailTo.join('、')}`,
+        message: `已保存：每 ${intervalMinutes} 分钟检查一次，掉线时发到 ${mailTo.join('、')}${
+          body.clearMail === true ? '；发信账号已清除' : mailSaved ? '；发信账号也存好了' : ''
+        }`,
         warning,
         mailTo,
         intervalMinutes,
         msmtp: {
           found: mailer.found,
+          source: mailer.source || '',
+          configured: mailer.source === 'plugin',
+          host: mailer.host || '',
+          port: mailer.port || 0,
+          user: mailer.user || '',
+          from: mailer.from || '',
           configPath: mailer.configPath || '',
           account: mailer.account || '',
           error: mailer.error || '',
@@ -876,7 +1000,7 @@ export function apply(ctx, config = {}) {
   const setNotifyTool = defineTool({
     name: 'qq_alert_set_notify',
     description:
-      '设置掉线提醒的收件邮箱和检查间隔。发信用的邮箱和授权码不在这里配——插件自动读本机 msmtp 配置（~/.msmtprc 等）。',
+      '设置掉线提醒的收件邮箱和检查间隔。发信账号在插件页里填（也可以写本机 msmtp 配置，~/.msmtprc 等），优先级：插件页配置 > msmtp。',
     parameters: {
       mailTo: { type: 'string', description: '收件邮箱，多个用逗号隔开' },
       intervalMinutes: { type: 'number', description: '可选，检查间隔（分钟），默认 15' },
@@ -901,9 +1025,11 @@ export function apply(ctx, config = {}) {
         `设置存到 ${file}（权限 600）`,
       ]
       if (!mailer.found) {
-        lines.push('注意：发信通道还没配置（没找到 msmtp 配置文件），掉线时发不了信')
+        lines.push('注意：发信通道还没配（插件页填发信账号，或写本机 msmtp 配置），掉线时发不了信')
       } else if (mailer.error) {
-        lines.push(`注意：msmtp 配置有问题：${mailer.error}`)
+        lines.push(`注意：发信通道有问题：${mailer.error}`)
+      } else if (mailer.source === 'plugin') {
+        lines.push(`发信通道：插件页配的 ${mailer.user}（${mailer.host}:${mailer.port}），内置 SMTP 投递`)
       } else {
         lines.push(
           `发信通道：${mailer.configPath}${mailer.account ? `（账号 ${mailer.account}）` : ''}，${
@@ -985,7 +1111,7 @@ export function apply(ctx, config = {}) {
             '## QQ 掉线监控（dsh-qq-offline-alert）',
             `- 每 ${settings.intervalMinutes} 分钟查一次配置里的 QQ 账号（OneBot HTTP 接口）是否在线；有人问「QQ 还挂着吗 / 掉线没」，用 \`qq_alert_status\` 看，想立刻确认用 \`qq_alert_check\`。`,
             recipients.length
-              ? `- 真掉线了会自动发邮件到 ${recipients.join('、')}；发信用的邮箱和授权码在服务器的 msmtp 配置里（~/.msmtprc 等），插件自动读，不要在插件里配。改收件人或间隔用 \`qq_alert_set_notify\`，改完可以用 \`qq_alert_test_mail\` 试一封。`
+              ? `- 真掉线了会自动发邮件到 ${recipients.join('、')}；发信账号可以在插件页填（发信邮箱 + 授权码），不填就读本机的 msmtp 配置。改收件人或间隔用 \`qq_alert_set_notify\`，改完可以用 \`qq_alert_test_mail\` 试一封。`
               : '- 还没配收件人：掉线只会记在状态里，不会发信。让用户打开这个插件的页面填收件人和检查间隔，保存就生效（发信邮箱读服务器本机的 msmtp 配置）。',
           ].join('\n')
         },

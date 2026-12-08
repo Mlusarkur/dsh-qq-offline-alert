@@ -177,7 +177,14 @@ account default : qq`
 
     function Panel() {
       const [data, setData] = useState(null)
-      const [form, setForm] = useState({ mailTo: '', intervalMinutes: '15' })
+      const [form, setForm] = useState({
+        mailTo: '',
+        intervalMinutes: '15',
+        mailUser: '',
+        mailPassword: '',
+        mailHost: '',
+        mailPort: '',
+      })
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
@@ -187,9 +194,14 @@ account default : qq`
         try {
           const next = await call(API)
           setData(next)
+          const channel = next.msmtp || {}
           setForm((prev) => ({
             mailTo: Array.isArray(next.mailTo) && next.mailTo.length ? next.mailTo.join(', ') : prev.mailTo,
             intervalMinutes: String(next.intervalMinutes || 15),
+            mailUser: channel.user || '',
+            mailPassword: '',
+            mailHost: channel.host || 'smtp.qq.com',
+            mailPort: String(channel.port || 587),
           }))
           setError('')
         } catch (err) {
@@ -217,10 +229,39 @@ account default : qq`
             body: JSON.stringify({
               mailTo: form.mailTo,
               intervalMinutes: Number(form.intervalMinutes) || 15,
+              mailUser: form.mailUser,
+              mailPassword: form.mailPassword,
+              mailHost: form.mailHost,
+              mailPort: form.mailPort,
             }),
           })
           setNotice(result.message || '已保存')
           setWarning(result.warning || '')
+          await load()
+        } catch (err) {
+          setError(err && err.message ? err.message : String(err))
+        } finally {
+          setBusy('')
+        }
+      }
+
+      async function clearMail() {
+        setBusy('mail')
+        setError('')
+        setNotice('')
+        setWarning('')
+        try {
+          const result = await call(API, {
+            method: 'POST',
+            body: JSON.stringify({
+              mailTo: form.mailTo,
+              intervalMinutes: Number(form.intervalMinutes) || 15,
+              clearMail: true,
+            }),
+          })
+          setNotice(result.message || '已清除发信账号')
+          setWarning(result.warning || '')
+          setForm((prev) => ({ ...prev, mailUser: '', mailPassword: '', mailHost: 'smtp.qq.com', mailPort: '587' }))
           await load()
         } catch (err) {
           setError(err && err.message ? err.message : String(err))
@@ -283,7 +324,7 @@ account default : qq`
           h(
             'p',
             { style: S.hint },
-            '掉线时往下面的收件邮箱发一封信。发信用的邮箱和授权码不在这里填，插件自动读服务器本机的 msmtp 配置。',
+            '掉线时往下面的收件邮箱发一封信。发信账号可以在下面填，不填就自动读本机的 msmtp 配置。',
           ),
           h(
             'div',
@@ -316,6 +357,62 @@ account default : qq`
           ),
           h(
             'div',
+            { style: S.field },
+            h('span', { style: S.label }, '发信账号（填了就优先用它发信）'),
+            h('input', {
+              style: S.input,
+              type: 'email',
+              placeholder: '发信邮箱，例如 123456@qq.com',
+              value: form.mailUser,
+              onChange: update('mailUser'),
+              autoComplete: 'off',
+            }),
+            h('input', {
+              style: { ...S.input, marginTop: '6px' },
+              type: 'password',
+              placeholder: msmtp.configured ? '授权码已保存，留空表示不修改' : '授权码（不是 QQ 密码）',
+              value: form.mailPassword,
+              onChange: update('mailPassword'),
+              autoComplete: 'new-password',
+            }),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+              h('input', {
+                style: { ...S.input, flex: '1' },
+                type: 'text',
+                placeholder: 'smtp.qq.com',
+                value: form.mailHost,
+                onChange: update('mailHost'),
+                autoComplete: 'off',
+              }),
+              h('input', {
+                style: { ...S.input, width: '96px' },
+                type: 'number',
+                min: 1,
+                max: 65535,
+                placeholder: '587',
+                value: form.mailPort,
+                onChange: update('mailPort'),
+              }),
+            ),
+            h(
+              'span',
+              { style: S.hint },
+              msmtp.configured
+                ? `已配置：${msmtp.user || ''}，改完点「保存」。`
+                : '不填就自动读本机的 msmtp 配置（~/.msmtprc 等）；QQ 邮箱服务器是 smtp.qq.com:587。',
+              msmtp.configured
+                ? h(
+                    'button',
+                    { style: { ...S.ghost, marginLeft: '8px' }, type: 'button', disabled: busy !== '', onClick: clearMail },
+                    busy === 'mail' ? '清除中…' : '清除',
+                  )
+                : null,
+            ),
+          ),
+          h(
+            'div',
             { style: S.row },
             h(
               'button',
@@ -343,7 +440,20 @@ account default : qq`
           'div',
           { style: S.card },
           h('p', { style: S.title }, '发信通道'),
-          msmtp.found && !msmtp.error
+          msmtp.configured
+            ? h(
+                'div',
+                { style: S.kv },
+                h('span', null, h('span', { style: S.key }, '来源：'), '插件页配置（内置 SMTP 发送）'),
+                h('span', null, h('span', { style: S.key }, '发信邮箱：'), msmtp.user || '—'),
+                h(
+                  'span',
+                  null,
+                  h('span', { style: S.key }, '服务器：'),
+                  `${msmtp.host || 'smtp.qq.com'}:${msmtp.port || 587}（${msmtp.secure ? 'TLS' : 'STARTTLS'}）`,
+                ),
+              )
+            : msmtp.found && !msmtp.error
             ? h(
                 'div',
                 { style: S.kv },

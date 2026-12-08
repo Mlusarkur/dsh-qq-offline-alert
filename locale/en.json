@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "QQ offline email alerts",
-    "description": "Checks your QQ accounts for disconnections and emails you when one goes offline. Sending goes through the host's msmtp config; the plugin page only takes recipients and the check interval."
+    "description": "Checks your QQ accounts for disconnections and emails you when one goes offline. Fill in a sending account on the plugin page, or let it read the host's msmtp config."
   }
 }
