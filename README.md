@@ -14,8 +14,6 @@
 - `data.online === false`（账号被踢下线或没登录）
 - `data.good === false`（框架还在，但连接不正常）
 
-在线时顺手调 `get_login_info`，把 QQ 号和昵称缓存进状态文件，写信时用得上。
-
 ## 安装
 
 ```bash
@@ -42,7 +40,7 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 
 ## 网页设置
 
-装好以后打开 GUI 的「插件」页，找到 **QQ 掉线邮件提醒**，点进去就是它的设置卡片（这个页面由插件自己的 `client.js` 渲染，挂在 `plugins.bundle.config` 插槽上）。
+装好以后打开 GUI 的「插件」页，找到 **QQ 掉线邮件提醒**，点进去就是它的设置卡片。
 
 卡片里配这些，点「保存」立刻生效，不用重启：
 
@@ -58,7 +56,7 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 
 发信账号按这个优先级选：
 
-1. **插件页里填的**（推荐，Windows 上没有 msmtp 也能用）：存在 `~/.dsh/qq-offline-alert-mail.json`（权限 600），接口永远不回显授权码，页面上只显示「已配置」。
+1. **插件页里填的**（推荐，Windows 上没有 msmtp 也能用）：存在 `~/.dsh/qq-offline-alert-mail.json`（权限 600）。
 2. **本机 msmtp 配置**（上面没填时）：读下面列出的文件，装了 msmtp 命令就交给它投递，没装就用内置 SMTP 客户端。
 
 ## 本机 msmtp 配置
@@ -70,7 +68,7 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 3. `~/.config/msmtp/config`（遵循 `$XDG_CONFIG_HOME`；Windows 上找 `%APPDATA%\msmtp\config`）
 4. `/etc/msmtprc`（仅类 Unix 系统）
 
-Windows 上没有 msmtp 也能用：把下面的配置写进 `C:\Users\<你的用户名>\.msmtprc`，插件会用自带的 SMTP 客户端直接发。注意文件名就叫 `.msmtprc`（开头有个点），用记事本保存时别被存成 `.msmtprc.txt`。
+Windows 上没有 msmtp 也能用：把下面的配置写进 `C:\Users\<你的用户名>\.msmtprc`，插件会用自带的 SMTP 客户端直接发。
 
 一份最小可用的配置长这样（QQ 邮箱为例，授权码在「设置 → 账号 → 开启 POP3/SMTP 服务」里生成）：
 
