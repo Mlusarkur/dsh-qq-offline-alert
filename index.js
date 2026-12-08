@@ -128,7 +128,11 @@ async function writeJsonPrivate(file, value) {
   const temp = `${target}.${process.pid}.tmp`
   await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
   await rename(temp, target)
-  await chmod(target, 0o600)
+  try {
+    await chmod(target, 0o600)
+  } catch {
+    // Windows 上 chmod 没有 POSIX 权限位，忽略即可，不影响文件内容
+  }
   return target
 }
 
@@ -762,9 +766,9 @@ export function apply(ctx, config = {}) {
     const mailer = await resolveMailer()
     let warning = ''
     if (!mailer.found) {
-      warning = `还没找到 msmtp 配置（${configCandidates().join(' / ')}），先建一个才能发信`
+      warning = '发信通道还没配置（没找到 msmtp 配置文件），掉线时发不了信；上面的收件人和检查间隔已经存好了。'
     } else if (mailer.error) {
-      warning = `msmtp 配置有问题：${mailer.error}`
+      warning = `发信通道有问题：${mailer.error}`
     }
 
     try {
@@ -777,9 +781,7 @@ export function apply(ctx, config = {}) {
       )
       return sendJson(res, 200, {
         ok: true,
-        message: `已保存：每 ${intervalMinutes} 分钟检查一次，掉线时发到 ${mailTo.join('、')}${
-          warning ? `（注意：${warning}）` : ''
-        }`,
+        message: `已保存：每 ${intervalMinutes} 分钟检查一次，掉线时发到 ${mailTo.join('、')}`,
         warning,
         mailTo,
         intervalMinutes,
@@ -899,7 +901,7 @@ export function apply(ctx, config = {}) {
         `设置存到 ${file}（权限 600）`,
       ]
       if (!mailer.found) {
-        lines.push(`注意：还没找到 msmtp 配置（${configCandidates().join(' / ')}），暂时发不了信`)
+        lines.push('注意：发信通道还没配置（没找到 msmtp 配置文件），掉线时发不了信')
       } else if (mailer.error) {
         lines.push(`注意：msmtp 配置有问题：${mailer.error}`)
       } else {

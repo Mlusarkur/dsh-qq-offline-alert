@@ -155,6 +155,7 @@ window.__ModuleLoader__.load({
         whiteSpace: 'pre',
       },
       muted: { color: 'var(--dsw-alias-label-tertiary)' },
+      warn: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-warning-primary, #c27b00)' },
       ok: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-success-primary)' },
       bad: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' },
     }
@@ -180,6 +181,7 @@ account default : qq`
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
+      const [warning, setWarning] = useState('')
 
       const load = useCallback(async () => {
         try {
@@ -208,6 +210,7 @@ account default : qq`
         setBusy('save')
         setError('')
         setNotice('')
+        setWarning('')
         try {
           const result = await call(API, {
             method: 'POST',
@@ -217,6 +220,7 @@ account default : qq`
             }),
           })
           setNotice(result.message || '已保存')
+          setWarning(result.warning || '')
           await load()
         } catch (err) {
           setError(err && err.message ? err.message : String(err))
@@ -331,6 +335,7 @@ account default : qq`
           ),
           error ? h('p', { style: S.bad }, error) : null,
           notice ? h('p', { style: S.ok }, notice) : null,
+          warning ? h('p', { style: S.warn }, warning) : null,
           data && data.lastMailError ? h('p', { style: S.bad }, `上次发信失败：${data.lastMailError}`) : null,
         ),
         // ── 发信通道（只读，来自 msmtp） ──
@@ -377,7 +382,7 @@ account default : qq`
                   { style: S.bad },
                   msmtp.error
                     ? msmtp.error
-                    : `没找到 msmtp 配置文件，掉线时发不了信。在运行 DSH 的这台机器上新建 ${samplePath}：`,
+                    : `发信通道还没配置（不影响上面收件人和检查间隔的保存）。掉线时想收到邮件，就在这台机器上新建 ${samplePath}：`,
                 ),
                 h('pre', { style: S.code }, SAMPLE(samplePath)),
                 h(
