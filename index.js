@@ -16,7 +16,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { buildMessage, sendMail } from './mail.js'
-import { configCandidates, resolveMailer } from './msmtp.js'
+import { configCandidates, primaryConfigPath, resolveMailer } from './msmtp.js'
 
 export const name = 'qq-offline-alert'
 export const inject = ['tools', 'systemPrompt']
@@ -466,7 +466,7 @@ export function apply(ctx, config = {}) {
     const mailer = await resolveMailer()
     if (!mailer.found) {
       throw new Error(
-        `没找到 msmtp 配置文件。把发信邮箱写进 ${configCandidates()[0] || '~/.msmtprc'}（或 /etc/msmtprc），插件会自动读取。`,
+        `没找到 msmtp 配置文件。新建 ${primaryConfigPath()} 并填好 host / user / password / from，插件会自动读取。`,
       )
     }
     if (mailer.error) throw new Error(mailer.error)
@@ -709,6 +709,7 @@ export function apply(ctx, config = {}) {
           binary: mailer.binary || '',
           error: mailer.error || '',
           candidates: mailer.candidates || configCandidates(),
+          primaryPath: primaryConfigPath(),
         },
         mailTo: settings.mailTo,
         intervalMinutes: settings.intervalMinutes,
@@ -787,6 +788,7 @@ export function apply(ctx, config = {}) {
           configPath: mailer.configPath || '',
           account: mailer.account || '',
           error: mailer.error || '',
+          primaryPath: primaryConfigPath(),
         },
       })
     } catch (error) {

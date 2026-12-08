@@ -14,18 +14,32 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
+const isWindows = process.platform === 'win32'
 
 /** 配置文件的查找顺序，先找到先用 */
 export function configCandidates() {
   const home = homedir()
-  const xdg = process.env.XDG_CONFIG_HOME || join(home, '.config')
-  return [
-    process.env.MSMTPRC,
-    join(home, '.msmtprc'),
-    join(xdg, 'msmtp', 'config'),
-    '/etc/msmtprc',
-  ].filter(Boolean)
+  const list = []
+  if (process.env.MSMTPRC) list.push(process.env.MSMTPRC)
+  list.push(join(home, '.msmtprc'))
+  if (isWindows) {
+    // Windows 没有 msmtp 的标准位置，用户主目录下的 .msmtprc 就是主入口；
+    // 额外的 %APPDATA%\msmtp\config 只是给装了 msmtp 的人留个口子
+    const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming')
+    list.push(join(appData, 'msmtp', 'config'))
+  } else {
+    list.push(join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'msmtp', 'config'))
+    list.push('/etc/msmtprc')
+  }
+  return list
 }
+
+/** 给用户看的「该把配置文件放哪」的路径（Windows 是完整路径，类 Unix 用 ~） */
+export function primaryConfigPath() {
+  if (isWindows) return join(homedir(), '.msmtprc')
+  return '~/.msmtprc'
+}
+
 
 async function exists(path) {
   try {
@@ -46,10 +60,14 @@ export async function locateConfig() {
 
 /** 在 PATH 里找 msmtp 可执行文件；找不到返回空字符串 */
 export async function locateBinary() {
-  const dirs = String(process.env.PATH || '').split(':').filter(Boolean)
-  for (const dir of dirs) {
-    const path = join(dir, 'msmtp')
-    if (await exists(path)) return path
+  // Windows 的 PATH 用分号分隔，可执行文件带 .exe/.cmd 后缀
+  const sep = isWindows ? ';' : ':'
+  const names = isWindows ? ['msmtp.exe', 'msmtp.cmd', 'msmtp.bat', 'msmtp'] : ['msmtp']
+  for (const dir of String(process.env.PATH || '').split(sep).filter(Boolean)) {
+    for (const name of names) {
+      const path = join(dir, name)
+      if (await exists(path)) return path
+    }
   }
   return ''
 }
@@ -143,7 +161,11 @@ function onOff(value, fallback) {
 
 /** passwordeval 是条命令，跑一下拿密码 */
 async function evalPassword(command) {
-  const { stdout } = await execFileAsync('/bin/sh', ['-c', String(command)], { timeout: 15000 })
+  // Windows 上没有 /bin/sh，用 cmd.exe 执行同一条命令
+  const [file, args] = isWindows
+    ? [process.env.ComSpec || 'cmd.exe', ['/c', String(command)]]
+    : ['/bin/sh', ['-c', String(command)]]
+  const { stdout } = await execFileAsync(file, args, { timeout: 15000 })
   return String(stdout).replace(/\r?\n$/, '')
 }
 
@@ -168,7 +190,9 @@ export async function resolveMailer() {
       configPath: '',
       binary,
       candidates: configCandidates(),
-      error: '没找到 msmtp 配置文件（~/.msmtprc 或 /etc/msmtprc）',
+      error: isWindows
+        ? `没找到 msmtp 配置文件（${primaryConfigPath()}）`
+        : '没找到 msmtp 配置文件（~/.msmtprc 或 /etc/msmtprc）',
     }
   }
 

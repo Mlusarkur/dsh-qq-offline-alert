@@ -159,7 +159,7 @@ window.__ModuleLoader__.load({
       bad: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' },
     }
 
-    const SAMPLE = `# ~/.msmtprc
+    const SAMPLE = (path) => `# ${path}
 defaults
 auth on
 tls on
@@ -264,6 +264,7 @@ account default : qq`
       }
 
       const msmtp = (data && data.msmtp) || {}
+    const samplePath = msmtp.primaryPath || (msmtp.candidates && msmtp.candidates[0]) || '~/.msmtprc'
       const accounts = (data && data.accounts) || []
       const mailTo = (data && data.mailTo) || []
 
@@ -376,13 +377,15 @@ account default : qq`
                   { style: S.bad },
                   msmtp.error
                     ? msmtp.error
-                    : '没找到 msmtp 配置文件，掉线时发不了信。在服务器上建一个 ~/.msmtprc：',
+                    : `没找到 msmtp 配置文件，掉线时发不了信。在运行 DSH 的这台机器上新建 ${samplePath}：`,
                 ),
-                h('pre', { style: S.code }, SAMPLE),
+                h('pre', { style: S.code }, SAMPLE(samplePath)),
                 h(
                   'p',
                   { style: S.hint },
-                  '建好保存后回到这里点「发测试邮件」验证；不用重启插件，读的是文件本身。',
+                  `建好保存后回到这里点「发测试邮件」验证；不用重启插件，读的是文件本身。${
+                    msmtp.primaryPath ? '注意文件名就是 .msmtprc（开头有个点），用记事本保存时别变成 .msmtprc.txt。' : ''
+                  }`,
                 ),
               ),
           msmtp.found && msmtp.error

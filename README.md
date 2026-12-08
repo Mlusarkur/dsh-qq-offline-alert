@@ -60,9 +60,11 @@ dsh plugin --profile web add /path/to/dsh-qq-offline-alert
 插件按这个顺序找配置文件，用第一个存在的：
 
 1. 环境变量 `$MSMTPRC`
-2. `~/.msmtprc`
-3. `~/.config/msmtp/config`（遵循 `$XDG_CONFIG_HOME`）
-4. `/etc/msmtprc`
+2. `~/.msmtprc`（Windows 上就是 `C:\Users\<你的用户名>\.msmtprc`）
+3. `~/.config/msmtp/config`（遵循 `$XDG_CONFIG_HOME`；Windows 上找 `%APPDATA%\msmtp\config`）
+4. `/etc/msmtprc`（仅类 Unix 系统）
+
+Windows 上没有 msmtp 也能用：把下面的配置写进 `C:\Users\<你的用户名>\.msmtprc`，插件会用自带的 SMTP 客户端直接发。注意文件名就叫 `.msmtprc`（开头有个点），用记事本保存时别被存成 `.msmtprc.txt`。
 
 一份最小可用的配置长这样（QQ 邮箱为例，授权码在「设置 → 账号 → 开启 POP3/SMTP 服务」里生成）：
 
@@ -89,7 +91,7 @@ account default : qq
 - `account default : <名字>` 指定默认用哪个账号；没写就用文件里第一个；
 - 密码可以写 `password`，也可以写 `passwordeval "命令"`（插件会执行命令取密码，适合从密钥环 / 密码管理器拿）；
 - 认 `host`、`port`（默认 587）、`user`、`from`、`auth`、`tls`、`tls_starttls` 这些常用键；
-- 文件权限建议 `chmod 600 ~/.msmtprc`，里面有明文授权码。
+- 文件权限建议 `chmod 600 ~/.msmtprc`（Windows 可忽略），里面有明文授权码。
 
 投递方式二选一，插件自动判断：
 
